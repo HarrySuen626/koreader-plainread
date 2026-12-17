@@ -62,11 +62,17 @@ end
 
 function M.importLocalDeepSeekKey()
     -- Explicit opt-in, read only: no old plugin dependency and no arbitrary file execution.
-    local legacy = read(dir .. "/aireadingassistant_settings.json")
     local provider = "DeepSeek (官方)"
-    local key = type(legacy.provider_keys) == "table" and M.cleanKey(legacy.provider_keys[provider]) or nil
-    if key then return key end
-    if legacy.current_provider == provider then return M.cleanKey(legacy.api_key) end
+    -- Old builds may fall back to the KOReader working directory.
+    for _, location in ipairs({
+        dir .. "/aireadingassistant_settings.json",
+        "./aireadingassistant_settings.json",
+    }) do
+        local legacy = read(location)
+        local key = type(legacy.provider_keys) == "table" and M.cleanKey(legacy.provider_keys[provider]) or nil
+        if not key and legacy.current_provider == provider then key = M.cleanKey(legacy.api_key) end
+        if key then return key end
+    end
     return nil
 end
 
