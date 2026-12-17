@@ -1,0 +1,31 @@
+# 轻读翻译 · PlainRead for KOReader
+
+在 KOReader 里划词读原文。中文版直接给自然译文；英文版用简单英文改写原句，不出中文夹注，也不讨论提示词。两套提示词彼此独立，结果只渲染翻译或改写、重点词汇和必要的语法。
+
+## 使用
+
+1. 把发行 ZIP 内的 `plainread.koplugin` 文件夹放到 KOReader 用户数据目录的 `plugins/`，退出并重开 KOReader。可与旧 AI 阅读助手同时安装，不会覆盖它。
+2. 选中句子或段落，点「轻读翻译」，再选「中文」或「English」。长按单词后，KOReader 的词典弹窗有「轻读词典」。
+3. 初次使用可以手动填官方 DeepSeek API Key；之前用过 AI 阅读助手的，也可在设备上点「沿用本机旧助手的 DeepSeek Key」。导入为只读操作，不执行旧插件或写回旧配置。默认模型是 `deepseek-flash`，可在「轻读翻译设置」改。
+
+应用只在你主动点翻译时，把所选文字和相应提示词发给官方 DeepSeek API。不会上传整本书、周围页面、阅读进度、批注、词典历史，也没有遥测。API Key 存在设备的 `settings/plainread_settings.json`，不要把该文件纳入 Git 或通过共享文件夹传给别人。
+
+目标基线：KOReader v2026.07.2（Android）。旧版若没有新版词典按钮 API，划词入口仍可用，词典按钮不会被强行注入。其它设备或版本需要单独验证。
+
+## 维护
+
+- `plainread_language.lua`：中英文提示词、结构化响应和排版。
+- `plainread_transport.lua`：官方 DeepSeek 请求，只读取正文结果；错误不显示服务端原始回复。
+- `plainread_prefs.lua`：设备本地语言、模型和凭据，不依赖旧助手。
+- `main.lua`：划词入口、词典入口、设置和结果窗口。
+
+安装 LuaJIT 测试桥接后运行测试。测试不联网，不使用真实 Key：
+
+    python -m pip install lupa==2.8
+    python scripts/test.py
+
+打包：
+
+    python scripts/package.py
+
+测试用例和发布包都不包含个人设置。升级时只替换新插件目录；回退时禁用「轻读翻译」，原助手仍可照常使用。
