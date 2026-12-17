@@ -8,6 +8,7 @@ local UIManager = require("ui/uimanager")
 local NetworkMgr = require("ui/network/manager")
 
 local Lang = require("plainread_language")
+local Sentence = require("plainread_sentence")
 local Prefs = require("plainread_prefs")
 local Transport = require("plainread_transport")
 
@@ -34,7 +35,7 @@ function PlainRead:init()
                 callback = function()
                     local selected = highlight.selected_text
                     local text = selected and selected.text
-                    self:runSelection(text, "passage")
+                    self:runSelection(text, "passage", selected)
                 end,
             }
         end)
@@ -45,7 +46,8 @@ function PlainRead:init()
             text = _("轻读词典"),
             conditional = true,
             callback = function(popup)
-                self:runSelection(popup.word or popup.lookupword, "word")
+                local selected = popup.highlight and popup.highlight.selected_text
+                self:runSelection(popup.word or popup.lookupword, "word", selected)
             end,
         }
     end
@@ -60,16 +62,20 @@ function PlainRead:savePreference(key, value)
     return false
 end
 
-function PlainRead:runSelection(text, kind)
+function PlainRead:runSelection(text, kind, selection)
     text = tidy(text)
     if text == "" then notice(_("请先选中文字。")); return end
     if #text > 6000 then notice(_("这段文字太长，请少选一些。")); return end
-    self:translate(text, self.prefs.language, kind)
+    local original
+    if self.prefs.complete_sentence ~= false and selection and tidy(selection.text) == text then
+        original = Sentence.fromSelection(self.ui.document, selection, text)
+    end
+    self:translate(text, self.prefs.language, kind, original)
 end
 
-function PlainRead:translate(text, language, kind)
+function PlainRead:translate(text, language, kind, original)
     if self.request_running then notice(_("正在处理上一段。")); return end
-    if not self.prefs.api_key then self:setupKey(text, language, kind); return end
+    if not self.prefs.api_key then self:setupKey(text, language, kind, original); return end
     local key, model = self.prefs.api_key, self.prefs.model
     NetworkMgr:runWhenOnline(function()
         if self.request_running then return end
@@ -78,7 +84,7 @@ function PlainRead:translate(text, language, kind)
         local waiting = InfoMessage:new{ text = en and "Looking it up…" or _("正在解读…") }
         UIManager:show(waiting)
         UIManager:nextTick(function()
-            local ok, content, safe_error, status = pcall(Transport.request, key, model, Lang.messages(text, language, kind))
+            local ok, content, safe_error, status = pcall(Transport.request, key, model, Lang.messages(text, language, kind, original))
             self.request_running = nil
             UIManager:close(waiting)
             if not ok or not content then
@@ -89,7 +95,7 @@ function PlainRead:translate(text, language, kind)
                 notice(message)
                 return
             end
-            local result = Lang.render(content, language, kind, text)
+            local result = Lang.render(content, language, kind, original or text, original and text)
             if not result then
                 notice(en and "The reply was not in the expected format. Please retry." or _("返回格式不符，请重试。"))
                 return
@@ -103,10 +109,10 @@ function PlainRead:translate(text, language, kind)
     end)
 end
 
-function PlainRead:setupKey(text, language, kind)
+function PlainRead:setupKey(text, language, kind, original)
     local dialog
     local function resume()
-        if text then self:translate(text, language, kind) end
+        if text then self:translate(text, language, kind, original) end
     end
     dialog = ButtonDialog:new{
         title = _("轻读翻译需要 DeepSeek API Key"),
@@ -181,6 +187,14 @@ function PlainRead:addToMainMenu(menu)
                         end,
                     },
                 },
+            },
+            {
+                text = _("自动补齐原句（将整句发给 DeepSeek）"),
+                checked_func = function() return self.prefs.complete_sentence ~= false end,
+                callback = function(touchmenu)
+                    self:savePreference("complete_sentence", self.prefs.complete_sentence == false)
+                    if touchmenu and touchmenu.updateItems then touchmenu:updateItems() end
+                end,
             },
             {
                 text_func = function() return self.prefs.api_key and _("DeepSeek API Key：已配置") or _("DeepSeek API Key：未配置") end,

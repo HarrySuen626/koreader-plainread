@@ -11,7 +11,7 @@ dist = root / "dist"
 dist.mkdir(exist_ok=True)
 archive = dist / f"plainread-v{version}.zip"
 names = ["_meta.lua", "main.lua", "plainread_language.lua",
-         "plainread_prefs.lua", "plainread_transport.lua"]
+         "plainread_prefs.lua", "plainread_transport.lua", "plainread_sentence.lua"]
 with ZipFile(archive, "w", ZIP_DEFLATED) as z:
     for name in names:
         z.write(plugin / name, "plainread.koplugin/" + name)

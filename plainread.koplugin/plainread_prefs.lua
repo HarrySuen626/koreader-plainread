@@ -35,6 +35,7 @@ function M.load()
     local cfg = read(path)
     return {
         language = cfg.language == "en" and "en" or "zh",
+        complete_sentence = cfg.complete_sentence ~= false,
         api_key = M.cleanKey(cfg.api_key),
         model = M.cleanModel(cfg.model) or M.default_model,
     }
@@ -43,6 +44,7 @@ end
 function M.save(cfg)
     local safe = {
         language = cfg.language == "en" and "en" or "zh",
+        complete_sentence = cfg.complete_sentence ~= false,
         api_key = M.cleanKey(cfg.api_key),
         model = M.cleanModel(cfg.model) or M.default_model,
     }
