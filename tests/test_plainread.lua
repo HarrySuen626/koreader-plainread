@@ -4,7 +4,7 @@ end
 local responses = {
     good = {
         result = "I went out into the strong wind.",
-        words = {{term="gale", meaning="a very strong wind", pos="noun"}},
+        words = {{term="gale", meaning="a very strong wind", ipa="/ɡeɪl/", pos="noun"}},
         grammar = "After breakfast sets the time.",
         reasoning_content = "Never render this",
     },
@@ -18,10 +18,10 @@ stub("json", {
 local L = require("plainread_language")
 local en = L.messages("I ventured out into the gale.", "en", "passage")
 local ch = L.messages("I ventured out into the gale.", "zh", "passage")
-assert(en[1].content:find("simpler natural English", 1, true))
-assert(not en[1].content:find("用自然中文", 1, true))
-assert(ch[1].content:find("用自然中文", 1, true))
-assert(not ch[1].content:find("simpler natural English", 1, true))
+assert(en[1].content:find("simpler, idiomatic English", 1, true))
+assert(not en[1].content:find("流畅地翻译", 1, true))
+assert(ch[1].content:find("流畅地翻译", 1, true))
+assert(not ch[1].content:find("simpler, idiomatic English", 1, true))
 assert(en[2].content == ch[2].content)
 assert(L.render("good", "en", "passage"):find("^Plain English\nI went out"))
 assert(not L.render("good", "en", "passage"):find("Never render",1,true))
@@ -40,6 +40,8 @@ stub("ui/widget/inputdialog", class)
 stub("ui/widget/infomessage", class)
 stub("ui/widget/textviewer", class)
 local view, dialog, request
+local calls = 0
+local persisted = "zh"
 stub("ui/uimanager", {
     show=function(_,x) if x.buttons then dialog = x elseif x.title then view = x end end,
     nextTick=function(_,cb) cb() end,
@@ -47,12 +49,13 @@ stub("ui/uimanager", {
 })
 stub("ui/network/manager", {runWhenOnline=function(_,cb) cb() end})
 stub("plainread_prefs", {
-    load=function() return {language="zh", api_key="fixture-only", model="fixture"} end,
-    save=function() return true end,
+    load=function() return {language=persisted, api_key="fixture-only", model="fixture"} end,
+    save=function(cfg) persisted=cfg.language; return true end,
 })
 stub("plainread_transport", {request=function(_,_,messages)
+    calls=calls+1
     request=messages
-    return messages[1].content:find("用自然中文",1,true) and "zh" or "good"
+    return messages[1].content:find("流畅地翻译",1,true) and "zh" or "good"
 end})
 local app=require("main")
 local highlight_cb, dict_cb
@@ -61,14 +64,26 @@ local hi={selected_text={text="I ventured out into the gale."},
 app.ui={highlight=hi, dictionary={addToDictButtons=function(_, item) dict_cb=item.callback end}}
 app:init()
 highlight_cb(hi).callback()
-assert(not request)
-dialog.buttons[1][2].callback()
-assert(view.title=="PlainRead · English" and app.prefs.language=="en")
-assert(request[2].content==hi.selected_text.text)
+assert(calls==1 and not dialog and app.prefs.language=="zh")
+assert(view.text=="原文\nI ventured out into the gale.\n\n中文翻译\n我走进了狂风。")
+local menu = {}
+app:addToMainMenu(menu)
+local options = menu.plainread.sub_item_table[1].sub_item_table
+assert(options[1].checked_func() and not options[2].checked_func())
+options[2].callback({updateItems=function() end})
+assert(calls==1 and persisted=="en" and options[2].checked_func())
 highlight_cb(hi).callback()
-dialog.buttons[1][1].callback()
-assert(view.text=="中文翻译\n我走进了狂风。" and app.prefs.language=="zh")
+assert(calls==2 and not dialog)
+assert(request[2].content==hi.selected_text.text and view.title=="PlainRead · English")
+assert(view.text:find("Original\nI ventured out into the gale.",1,true))
+assert(view.text:find("/ɡeɪl/",1,true) and view.text:find("noun",1,true))
+assert(view.text:find("Grammar",1,true))
+app:init()
+assert(app.prefs.language=="en")
 dict_cb({word="gale"})
-dialog.buttons[1][2].callback()
-assert(request[1].content:find("English learning dictionary",1,true))
-assert(view.text:find("^Definition\n"))
+assert(calls==3 and request[1].content:find("English dictionary",1,true))
+assert(view.text:find("Original\ngale\n\nDefinition",1,true))
+options[1].callback()
+highlight_cb(hi).callback()
+assert(calls==4 and app.prefs.language=="zh" and options[1].checked_func())
+assert(view.text:find("中文翻译",1,true))

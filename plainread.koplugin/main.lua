@@ -34,7 +34,7 @@ function PlainRead:init()
                 callback = function()
                     local selected = highlight.selected_text
                     local text = selected and selected.text
-                    self:choose(text, "passage")
+                    self:runSelection(text, "passage")
                 end,
             }
         end)
@@ -45,7 +45,7 @@ function PlainRead:init()
             text = _("轻读词典"),
             conditional = true,
             callback = function(popup)
-                self:choose(popup.word or popup.lookupword, "word")
+                self:runSelection(popup.word or popup.lookupword, "word")
             end,
         }
     end
@@ -60,27 +60,11 @@ function PlainRead:savePreference(key, value)
     return false
 end
 
-function PlainRead:choose(text, kind)
+function PlainRead:runSelection(text, kind)
     text = tidy(text)
     if text == "" then notice(_("请先选中文字。")); return end
     if #text > 6000 then notice(_("这段文字太长，请少选一些。")); return end
-    local dialog
-    local function run(lang)
-        UIManager:close(dialog)
-        if self.prefs.language ~= lang then self:savePreference("language", lang) end
-        self:translate(text, lang, kind)
-    end
-    dialog = ButtonDialog:new{
-        title = kind == "word" and _("轻读词典 · 输出语言") or _("轻读翻译 · 输出语言"),
-        buttons = {
-            {
-                { text = (self.prefs.language == "zh" and "✓ " or "") .. _("中文"), callback = function() run("zh") end },
-                { text = (self.prefs.language == "en" and "✓ " or "") .. "English", callback = function() run("en") end },
-            },
-            { { text = _("取消"), callback = function() UIManager:close(dialog) end } },
-        },
-    }
-    UIManager:show(dialog)
+    self:translate(text, self.prefs.language, kind)
 end
 
 function PlainRead:translate(text, language, kind)
@@ -105,7 +89,7 @@ function PlainRead:translate(text, language, kind)
                 notice(message)
                 return
             end
-            local result = Lang.render(content, language, kind)
+            local result = Lang.render(content, language, kind, text)
             if not result then
                 notice(en and "The reply was not in the expected format. Please retry." or _("返回格式不符，请重试。"))
                 return
@@ -173,6 +157,31 @@ function PlainRead:addToMainMenu(menu)
         text = _("轻读翻译设置"),
         sorting_hint = "more_tools",
         sub_item_table = {
+            {
+                text_func = function()
+                    return self.prefs.language == "en" and _("输出语言：English") or _("输出语言：中文")
+                end,
+                sub_item_table = {
+                    {
+                        text = _("中文：翻译与中文释义"),
+                        checked_func = function() return self.prefs.language == "zh" end,
+                        radio = true,
+                        callback = function(touchmenu)
+                            if self.prefs.language ~= "zh" then self:savePreference("language", "zh") end
+                            if touchmenu and touchmenu.updateItems then touchmenu:updateItems() end
+                        end,
+                    },
+                    {
+                        text = _("English：全英文改写和释义"),
+                        checked_func = function() return self.prefs.language == "en" end,
+                        radio = true,
+                        callback = function(touchmenu)
+                            if self.prefs.language ~= "en" then self:savePreference("language", "en") end
+                            if touchmenu and touchmenu.updateItems then touchmenu:updateItems() end
+                        end,
+                    },
+                },
+            },
             {
                 text_func = function() return self.prefs.api_key and _("DeepSeek API Key：已配置") or _("DeepSeek API Key：未配置") end,
                 callback = function() self:enterSetting("api_key") end,

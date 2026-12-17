@@ -227,7 +227,7 @@ local function send(key, model, messages, deps)
         thinking = { type = "disabled" },
         response_format = { type = "json_object" },
         stream = false,
-        max_tokens = 1200,
+        max_tokens = 2200,
     })
     if type(payload) ~= "string" then return nil, errors.config end
 
