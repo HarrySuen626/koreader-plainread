@@ -1,25 +1,30 @@
--- A single DeepSeek request. Never log the selection, key, or provider response.
+-- A single request to an approved provider. Never log the selection, key, or provider response.
 local Transport = {
     default_model = "deepseek-flash",
 }
 
-local host = "api.deepseek.com"
-local endpoint = "https://" .. host .. "/chat/completions"
+local providers = {
+    deepseek = { host = "api.deepseek.com", path = "/chat/completions", model = "deepseek-flash" },
+    openai = { host = "api.openai.com", path = "/v1/chat/completions", model = "gpt-5.4-mini" },
+}
+function Transport.validOpenAIModel(model)
+    return model == "gpt-5.4-mini" or model == "gpt-5.4-nano"
+end
 local block_seconds, total_seconds = 12, 35
 local response_limit, input_limit = 256 * 1024, 40 * 1024
 
 local errors = {
-    key = "请先设置 DeepSeek API 密钥。",
+    key = "请先设置 服务商 API 密钥。",
     input = "没有可发送的内容，或选区太长。",
-    model = "DeepSeek 模型名称无效。",
-    config = "无法准备 DeepSeek 请求。",
+    model = "服务商 模型名称无效。",
+    config = "无法准备 服务商 请求。",
     ca = "找不到可信证书。请升级 KOReader 后再试。",
-    tls = "无法验证 DeepSeek 的连接。请检查设备日期和网络。",
-    timeout = "等待 DeepSeek 超时，请重试。",
+    tls = "无法验证 服务商 的连接。请检查设备日期和网络。",
+    timeout = "等待 服务商 超时，请重试。",
     network = "无法连接 DeepSeek，请检查网络后重试。",
-    response = "DeepSeek 未返回有效内容，请重试。",
-    large = "DeepSeek 返回的内容太大。",
-    unfinished = "DeepSeek 没有完成回答，请缩短选区后重试。",
+    response = "服务商 未返回有效内容，请重试。",
+    large = "服务商 返回的内容太大。",
+    unfinished = "服务商 没有完成回答，请缩短选区后重试。",
 }
 
 local function trustBundle()
@@ -39,7 +44,7 @@ end
 
 -- LuaSec in KOReader 2026.07.2 checks the CA chain, not the requested name.
 -- Require a DNS SAN match (no CN fallback). A wildcard covers a single label.
-local function certificateNamesHost(cert)
+local function certificateNamesHost(cert, host)
     if not cert then return false end
     local extensions = cert:extensions()
     local san = extensions and extensions["2.5.29.17"]
@@ -56,7 +61,9 @@ end
 
 -- LuaSocket handles HTTP framing, but receives our own socket factory. No
 -- request data can be written until TLS and the hostname have been verified.
-local function post(payload, key, deps)
+local function post(payload, key, deps, config)
+    local host = config.host
+    local endpoint = "https://" .. host .. config.path
     local deadline = deps.socket.gettime() + total_seconds
     local bundle = (deps.trust_bundle or trustBundle)()
     if not bundle then return nil, nil, "ca" end
@@ -117,7 +124,7 @@ local function post(payload, key, deps)
                     and "timeout" or "tls"
                 return nil, "TLS handshake failed"
             end
-            if not certificateNamesHost(tls:getpeercertificate()) then
+            if not certificateNamesHost(tls:getpeercertificate(), host) then
                 failure = "tls"
                 return nil, "unexpected certificate name"
             end
@@ -194,16 +201,21 @@ local function libraries()
     }
 end
 
-local function send(key, model, messages, deps)
+local function send(key, model, messages, deps, provider)
+    provider = provider or "deepseek"
+    local config = providers[provider]
+    if not config then return nil, errors.config end
     if type(key) ~= "string" then return nil, errors.key end
     key = key:match("^%s*(%S+)%s*$")
     if not key or #key > 256 or not key:match("^[%w._%-]+$") then
         return nil, errors.key
     end
-    if model == nil or model == "" then model = Transport.default_model end
+    if model == nil or model == "" then model = config.model end
     if type(model) ~= "string" or #model > 80 or not model:match("^[%w._%-]+$") then
         return nil, errors.model
     end
+
+    if provider == "openai" and not Transport.validOpenAIModel(model) then return nil, errors.model end
 
     if type(messages) ~= "table" or #messages < 2 or #messages > 8 then
         return nil, errors.input
@@ -221,22 +233,29 @@ local function send(key, model, messages, deps)
     end
 
     deps = deps or libraries()
-    local payload = deps.json.encode({
+    local body_params = {
         model = model,
         messages = sanitized,
-        thinking = { type = "disabled" },
         response_format = { type = "json_object" },
         stream = false,
-        max_tokens = 2200,
-    })
+    }
+    if provider == "openai" then
+        body_params.reasoning_effort = "none"
+        body_params.max_completion_tokens = 2200
+        body_params.store = false
+    else
+        body_params.thinking = { type = "disabled" }
+        body_params.max_tokens = 2200
+    end
+    local payload = deps.json.encode(body_params)
     if type(payload) ~= "string" then return nil, errors.config end
 
-    local body, status, failure = post(payload, key, deps)
+    local body, status, failure = post(payload, key, deps, config)
     if failure then return nil, errors[failure] or errors.network end
-    if status == 401 or status == 403 then return nil, "DeepSeek 未接受密钥，请检查配置。", status end
-    if status == 402 then return nil, "DeepSeek 余额不足。", status end
-    if status == 429 then return nil, "DeepSeek 请求过于频繁，请稍候再试。", status end
-    if status ~= 200 then return nil, "DeepSeek 请求失败，请检查模型或稍后重试。", status end
+    if status == 401 or status == 403 then return nil, "服务商 未接受密钥，请检查配置。", status end
+    if status == 402 then return nil, "服务商 余额不足。", status end
+    if status == 429 then return nil, "服务商 请求过于频繁，请稍候再试。", status end
+    if status ~= 200 then return nil, "服务商 请求失败，请检查模型或稍后重试。", status end
 
     local ok, data = pcall(deps.json.decode, body)
     local choices = ok and type(data) == "table" and data.choices
@@ -253,8 +272,8 @@ local function send(key, model, messages, deps)
 end
 
 -- Pass a fourth argument of mocked libraries only in tests.
-function Transport.request(key, model, messages, deps)
-    local ok, content, err, status = pcall(send, key, model, messages, deps)
+function Transport.request(key, model, messages, deps, provider)
+    local ok, content, err, status = pcall(send, key, model, messages, deps, provider)
     if not ok then return nil, errors.config end
     return content, err, status
 end

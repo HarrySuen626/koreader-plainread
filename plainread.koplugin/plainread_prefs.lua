@@ -1,5 +1,6 @@
 local DataStorage = require("datastorage")
 local json = require("json")
+local Transport = require("plainread_transport")
 
 local M = { default_model = "deepseek-flash" }
 local dir = DataStorage:getSettingsDir()
@@ -38,6 +39,9 @@ function M.load()
         complete_sentence = cfg.complete_sentence ~= false,
         api_key = M.cleanKey(cfg.api_key),
         model = M.cleanModel(cfg.model) or M.default_model,
+        provider = cfg.provider == "openai" and "openai" or "deepseek",
+        openai_key = M.cleanKey(cfg.openai_key),
+        openai_model = Transport.validOpenAIModel(cfg.openai_model) and cfg.openai_model or "gpt-5.4-mini",
     }
 end
 
@@ -47,6 +51,9 @@ function M.save(cfg)
         complete_sentence = cfg.complete_sentence ~= false,
         api_key = M.cleanKey(cfg.api_key),
         model = M.cleanModel(cfg.model) or M.default_model,
+        provider = cfg.provider == "openai" and "openai" or "deepseek",
+        openai_key = M.cleanKey(cfg.openai_key),
+        openai_model = Transport.validOpenAIModel(cfg.openai_model) and cfg.openai_model or "gpt-5.4-mini",
     }
     local encoded, result = pcall(json.encode, safe)
     if not encoded then return false end

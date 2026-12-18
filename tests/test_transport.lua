@@ -9,6 +9,7 @@ local messages = {
 
 local function fixture(opts)
     opts = opts or {}
+    local host = opts.openai and "api.openai.com" or "api.deepseek.com"
     local state = { clock = 0, sends = 0, closes = 0, encoded = false, decoded = false }
     local raw = {
         settimeout = function(_, secs)
@@ -16,19 +17,19 @@ local function fixture(opts)
             return 1
         end,
         connect = function(_, name, port)
-            assert(name == "api.deepseek.com" and port == 443)
+            assert(name == host and port == 443)
             return 1
         end,
         close = function() state.closes = state.closes + 1; return 1 end,
     }
     local cert = { extensions = function()
-        return { ["2.5.29.17"] = { dNSName = opts.names or { "api.deepseek.com" } } }
+        return { ["2.5.29.17"] = { dNSName = opts.names or { host } } }
     end }
     local tls = {
         getpeercertificate = function() return cert end,
         settimeout = raw.settimeout,
         close = raw.close,
-        sni = function(_, name) assert(name == "api.deepseek.com") end,
+        sni = function(_, name) assert(name == host) end,
         dohandshake = function()
             if opts.handshake_error then return nil, opts.handshake_error end
             return true
@@ -70,13 +71,13 @@ local function fixture(opts)
             return function() return body end
         end } },
         http = { request = function(req)
-            assert(req.url == "https://api.deepseek.com/chat/completions")
+            assert(req.url == "https://" .. host .. (opts.openai and "/v1/chat/completions" or "/chat/completions"))
             assert(req.method == "POST" and req.redirect == false)
             assert(req.headers.authorization == "Bearer " .. placeholder_key)
             assert(req.source() == "mock-request-json")
             local conn = req.create()
             assert(conn:settimeout())
-            local ok, why = conn:connect(opts.peer or "api.deepseek.com", 443)
+            local ok, why = conn:connect(opts.peer or host, 443)
             if not ok then return nil, why end
             assert(conn:send("mock HTTP wire bytes"))
             if opts.big_numeric_read then return conn:receive(500000) end
@@ -133,3 +134,12 @@ result, err = transport.request(placeholder_key, nil, {
 }, deps)
 assert(not result and err and state.sends == 0 and not state.encoded)
 print("transport tests passed")
+
+deps, state = fixture({ openai = true })
+result, err = transport.request(placeholder_key, nil, messages, deps, "openai")
+assert(result and not err and state.sends == 1)
+assert(state.encoded.model == "gpt-5.4-mini" and state.encoded.reasoning_effort == "none")
+assert(state.encoded.thinking == nil and state.encoded.store == false and state.encoded.max_completion_tokens == 2200)
+assert(not transport.request(placeholder_key, "o3", messages, deps, "openai"))
+deps, state = fixture({ openai = true, names = { "api.deepseek.com" } })
+assert(not transport.request(placeholder_key, nil, messages, deps, "openai") and state.sends == 0)

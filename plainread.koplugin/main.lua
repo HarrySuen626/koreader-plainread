@@ -75,8 +75,18 @@ end
 
 function PlainRead:translate(text, language, kind, original)
     if self.request_running then notice(_("正在处理上一段。")); return end
-    if not self.prefs.api_key then self:setupKey(text, language, kind, original); return end
+    local provider = self.prefs.provider or "deepseek"
     local key, model = self.prefs.api_key, self.prefs.model
+    if provider == "openai" then
+        key, model = self.prefs.openai_key, self.prefs.openai_model
+        if not key then
+            self:enterSetting("openai_key", function() self:translate(text, language, kind, original) end)
+            return
+        end
+    elseif not key then
+        self:setupKey(text, language, kind, original)
+        return
+    end
     NetworkMgr:runWhenOnline(function()
         if self.request_running then return end
         self.request_running = true
@@ -84,14 +94,14 @@ function PlainRead:translate(text, language, kind, original)
         local waiting = InfoMessage:new{ text = en and "Looking it up…" or _("正在解读…") }
         UIManager:show(waiting)
         UIManager:nextTick(function()
-            local ok, content, safe_error, status = pcall(Transport.request, key, model, Lang.messages(text, language, kind, original))
+            local ok, content, safe_error, status = pcall(Transport.request, key, model, Lang.messages(text, language, kind, original), nil, provider)
             self.request_running = nil
             UIManager:close(waiting)
             if not ok or not content then
                 -- Only show known static errors from the transport; never display raw server text.
-                local message = en and "The request failed. Check the connection and DeepSeek settings." or _("请求失败，请检查网络和 DeepSeek 设置。")
-                if tonumber(status) == 401 then message = en and "DeepSeek did not accept the API key." or _("DeepSeek 拒绝了 API Key，请检查设置。") end
-                if tonumber(status) == 429 then message = en and "DeepSeek is rate-limiting requests. Try again shortly." or _("请求太频繁，稍后再试。") end
+                local message = en and "The request failed. Check the connection and provider settings." or _("请求失败，请检查网络和服务商设置。")
+                if tonumber(status) == 401 then message = en and "The provider did not accept the API key." or _("服务商拒绝了 API Key，请检查设置。") end
+                if tonumber(status) == 429 then message = en and "The provider is rate-limiting requests. Try again shortly." or _("请求太频繁，稍后再试。") end
                 notice(message)
                 return
             end
@@ -135,10 +145,10 @@ function PlainRead:setupKey(text, language, kind, original)
 end
 
 function PlainRead:enterSetting(which, after)
-    local key = which == "api_key"
+    local key = which == "api_key" or which == "openai_key"
     local dialog
     dialog = InputDialog:new{
-        title = key and _("设置 DeepSeek API Key") or _("设置 DeepSeek 模型"),
+        title = which == "openai_key" and _("设置 OpenAI API Key") or (key and _("设置 DeepSeek API Key") or _("设置 DeepSeek 模型")),
         input = key and "" or self.prefs.model,
         text_type = key and "password" or nil,
         buttons = { {
@@ -146,7 +156,7 @@ function PlainRead:enterSetting(which, after)
             { text = _("保存"), callback = function()
                 local validate = key and Prefs.cleanKey or Prefs.cleanModel
                 local valid = validate(dialog:getInputText())
-                if not valid then notice(key and _("请输入有效的 DeepSeek API Key。") or _("请输入有效模型名称。")); return end
+                if not valid then notice(key and _("请输入有效的 API Key。") or _("请输入有效模型名称。")); return end
                 if self:savePreference(which, valid) then
                     UIManager:close(dialog)
                     if after then after() end
@@ -156,6 +166,22 @@ function PlainRead:enterSetting(which, after)
     }
     UIManager:show(dialog)
     dialog:onShowKeyboard()
+end
+
+local function choices(plugin, setting, values)
+    local entries = {}
+    for _, item in ipairs(values) do
+        local value, label = item[1], item[2]
+        entries[#entries + 1] = {
+            text = label, radio = true,
+            checked_func = function() return plugin.prefs[setting] == value end,
+            callback = function(touchmenu)
+                if plugin.prefs[setting] ~= value then plugin:savePreference(setting, value) end
+                if touchmenu and touchmenu.updateItems then touchmenu:updateItems() end
+            end,
+        }
+    end
+    return entries
 end
 
 function PlainRead:addToMainMenu(menu)
@@ -189,12 +215,26 @@ function PlainRead:addToMainMenu(menu)
                 },
             },
             {
-                text = _("自动补齐原句（将整句发给 DeepSeek）"),
+                text = _("自动补齐原句（将整句发给当前服务商）"),
                 checked_func = function() return self.prefs.complete_sentence ~= false end,
                 callback = function(touchmenu)
                     self:savePreference("complete_sentence", self.prefs.complete_sentence == false)
                     if touchmenu and touchmenu.updateItems then touchmenu:updateItems() end
                 end,
+            },
+            {
+                text_func = function()
+                    return self.prefs.provider == "openai" and _("服务商：OpenAI") or _("服务商：DeepSeek")
+                end,
+                sub_item_table = choices(self, "provider", { {"deepseek", "DeepSeek"}, {"openai", "OpenAI"} }),
+            },
+            {
+                text_func = function() return self.prefs.openai_key and _("OpenAI API Key：已配置") or _("OpenAI API Key：未配置") end,
+                callback = function() self:enterSetting("openai_key") end,
+            },
+            {
+                text_func = function() return _("OpenAI 模型：") .. (self.prefs.openai_model or "gpt-5.4-mini") end,
+                sub_item_table = choices(self, "openai_model", { {"gpt-5.4-mini", "GPT-5.4 mini"}, {"gpt-5.4-nano", "GPT-5.4 nano"} }),
             },
             {
                 text_func = function() return self.prefs.api_key and _("DeepSeek API Key：已配置") or _("DeepSeek API Key：未配置") end,
