@@ -28,33 +28,82 @@ end
 
 function M.cleanModel(model)
     model = strip(model)
-    if #model <= 80 and model:match("^[%w_%.%-]+$") then return model end
-    return nil
+    if #model <= 100 and model:match("^[%w._%-%+/:]+$") then return model end
 end
 
-function M.load()
-    local cfg = read(path)
+function M.cleanCredential(value)
+    value = strip(value)
+    if #value >= 8 and #value <= 256 and value:match("^[%w._%-]+$") then return value end
+end
+
+function M.cleanName(value)
+    value = strip(value)
+    if #value > 0 and #value <= 72 and not value:find("%c") then return value end
+end
+
+function M.cleanEndpoint(value)
+    local parsed = Transport.parseEndpoint(strip(value))
+    if parsed then return "https://" .. parsed.host .. parsed.path end
+end
+
+local function models(list, validate)
+    local result, seen = {}, {}
+    for _, value in ipairs(type(list) == "table" and list or {}) do
+        if #result >= 32 then break end
+        if validate(value) and not seen[value] then
+            result[#result+1] = value
+            seen[value] = true
+        end
+    end
+    return result
+end
+
+local function normalize(cfg)
+    local custom = {}
+    for _, item in ipairs(type(cfg.custom_providers) == "table" and cfg.custom_providers or {}) do
+        if #custom >= 12 then break end
+        if type(item) == "table" then
+            local name, url = M.cleanName(item.name), M.cleanEndpoint(item.url)
+            local selected = M.cleanModel(item.model)
+            local profile = item.profile
+            if name and url and selected
+                and (profile == "openai" or profile == "deepseek" or profile == "plain") then
+                local list = models(item.models, M.cleanModel)
+                local found = false
+                for _, value in ipairs(list) do if value == selected then found = true end end
+                if not found then table.insert(list, 1, selected) end
+                if #list > 32 then table.remove(list) end
+                custom[#custom+1] = { name = name, url = url, profile = profile,
+                    key = M.cleanCredential(item.key), model = selected, models = list }
+            end
+        end
+    end
+    local provider = cfg.provider
+    local index = type(provider) == "string" and tonumber(provider:match("^custom:(%d+)$"))
+    if provider ~= "openai" and provider ~= "deepseek" and not (index and custom[index]) then
+        provider = "deepseek"
+    end
     return {
         language = cfg.language == "en" and "en" or "zh",
         complete_sentence = cfg.complete_sentence ~= false,
         api_key = M.cleanKey(cfg.api_key),
         model = M.cleanModel(cfg.model) or M.default_model,
-        provider = cfg.provider == "openai" and "openai" or "deepseek",
+        provider = provider,
         openai_key = M.cleanKey(cfg.openai_key),
         openai_model = Transport.validOpenAIModel(cfg.openai_model) and cfg.openai_model or "gpt-5.4-mini",
+        openai_models = models(cfg.openai_models, Transport.validOpenAIModel),
+        luna_tier = cfg.luna_tier == "fast" and "fast" or (cfg.luna_tier == "default" and "default" or "auto"),
+        deepseek_models = models(cfg.deepseek_models, M.cleanModel),
+        custom_providers = custom,
     }
 end
 
+function M.load()
+    return normalize(read(path))
+end
+
 function M.save(cfg)
-    local safe = {
-        language = cfg.language == "en" and "en" or "zh",
-        complete_sentence = cfg.complete_sentence ~= false,
-        api_key = M.cleanKey(cfg.api_key),
-        model = M.cleanModel(cfg.model) or M.default_model,
-        provider = cfg.provider == "openai" and "openai" or "deepseek",
-        openai_key = M.cleanKey(cfg.openai_key),
-        openai_model = Transport.validOpenAIModel(cfg.openai_model) and cfg.openai_model or "gpt-5.4-mini",
-    }
+    local safe = normalize(cfg)
     local encoded, result = pcall(json.encode, safe)
     if not encoded then return false end
     local tmp = path .. ".tmp"

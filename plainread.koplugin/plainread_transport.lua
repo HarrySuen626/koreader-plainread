@@ -1,4 +1,4 @@
--- A single request to an approved provider. Never log the selection, key, or provider response.
+-- A single request to the selected provider. Never log the selection, key, or provider response.
 local Transport = {
     default_model = "deepseek-flash",
 }
@@ -8,8 +8,21 @@ local providers = {
     openai = { host = "api.openai.com", path = "/v1/chat/completions", model = "gpt-5.4-mini" },
 }
 function Transport.validOpenAIModel(model)
-    return model == "gpt-5.4-mini" or model == "gpt-5.4-nano"
+    return type(model) == "string" and #model <= 100
+        and (model:match("^gpt%-[%w._-]+$") ~= nil)
 end
+
+function Transport.parseEndpoint(url)
+    if type(url) ~= "string" or #url > 300 then return nil end
+    local host, path = url:match("^https://([%w.%-]+)(/[%w/_.%-]+)$")
+    if not host or not path:match("/chat/completions$") or path:find("..", 1, true)
+        or not host:match("^%w") or not host:match("%.[%a][%a%d%-]+$") or host:find("..", 1, true) then return nil end
+    for label in host:gmatch("[^.]+") do
+        if #label > 63 or not label:match("^%w") or not label:match("%w$") then return nil end
+    end
+    return { host = host:lower(), path = path }
+end
+
 local block_seconds, total_seconds = 12, 35
 local response_limit, input_limit = 256 * 1024, 40 * 1024
 
@@ -21,7 +34,7 @@ local errors = {
     ca = "找不到可信证书。请升级 KOReader 后再试。",
     tls = "无法验证 服务商 的连接。请检查设备日期和网络。",
     timeout = "等待 服务商 超时，请重试。",
-    network = "无法连接 DeepSeek，请检查网络后重试。",
+    network = "无法连接服务商，请检查网络后重试。",
     response = "服务商 未返回有效内容，请重试。",
     large = "服务商 返回的内容太大。",
     unfinished = "服务商 没有完成回答，请缩短选区后重试。",
@@ -201,9 +214,17 @@ local function libraries()
     }
 end
 
-local function send(key, model, messages, deps, provider)
+local function send(key, model, messages, deps, provider, tier)
     provider = provider or "deepseek"
     local config = providers[provider]
+    local profile = provider
+    if type(provider) == "table" then
+        config = Transport.parseEndpoint(provider.url)
+        profile = provider.profile
+        if profile ~= "openai" and profile ~= "deepseek" and profile ~= "plain" then
+            return nil, errors.config
+        end
+    end
     if not config then return nil, errors.config end
     if type(key) ~= "string" then return nil, errors.key end
     key = key:match("^%s*(%S+)%s*$")
@@ -211,7 +232,7 @@ local function send(key, model, messages, deps, provider)
         return nil, errors.key
     end
     if model == nil or model == "" then model = config.model end
-    if type(model) ~= "string" or #model > 80 or not model:match("^[%w._%-]+$") then
+    if type(model) ~= "string" or #model > 100 or not model:match("^[%w._%-%+/:]+$") then
         return nil, errors.model
     end
 
@@ -239,12 +260,19 @@ local function send(key, model, messages, deps, provider)
         response_format = { type = "json_object" },
         stream = false,
     }
-    if provider == "openai" then
+    if profile == "openai" then
         body_params.reasoning_effort = "none"
         body_params.max_completion_tokens = 2200
         body_params.store = false
-    else
+        if provider == "openai" and model == "gpt-6-luna"
+            and (tier == "fast" or tier == "default") then
+            body_params.service_tier = tier
+        end
+    elseif profile == "deepseek" then
         body_params.thinking = { type = "disabled" }
+        body_params.max_tokens = 2200
+    else
+        body_params.response_format = nil
         body_params.max_tokens = 2200
     end
     local payload = deps.json.encode(body_params)
@@ -272,8 +300,8 @@ local function send(key, model, messages, deps, provider)
 end
 
 -- Pass a fourth argument of mocked libraries only in tests.
-function Transport.request(key, model, messages, deps, provider)
-    local ok, content, err, status = pcall(send, key, model, messages, deps, provider)
+function Transport.request(key, model, messages, deps, provider, tier)
+    local ok, content, err, status = pcall(send, key, model, messages, deps, provider, tier)
     if not ok then return nil, errors.config end
     return content, err, status
 end

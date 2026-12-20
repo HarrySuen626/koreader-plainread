@@ -9,7 +9,7 @@ local messages = {
 
 local function fixture(opts)
     opts = opts or {}
-    local host = opts.openai and "api.openai.com" or "api.deepseek.com"
+    local host = opts.host or (opts.openai and "api.openai.com" or "api.deepseek.com")
     local state = { clock = 0, sends = 0, closes = 0, encoded = false, decoded = false }
     local raw = {
         settimeout = function(_, secs)
@@ -71,7 +71,7 @@ local function fixture(opts)
             return function() return body end
         end } },
         http = { request = function(req)
-            assert(req.url == "https://" .. host .. (opts.openai and "/v1/chat/completions" or "/chat/completions"))
+            assert(req.url == "https://" .. host .. (opts.path or (opts.openai and "/v1/chat/completions" or "/chat/completions")))
             assert(req.method == "POST" and req.redirect == false)
             assert(req.headers.authorization == "Bearer " .. placeholder_key)
             assert(req.source() == "mock-request-json")
@@ -143,3 +143,38 @@ assert(state.encoded.thinking == nil and state.encoded.store == false and state.
 assert(not transport.request(placeholder_key, "o3", messages, deps, "openai"))
 deps, state = fixture({ openai = true, names = { "api.deepseek.com" } })
 assert(not transport.request(placeholder_key, nil, messages, deps, "openai") and state.sends == 0)
+
+deps, state = fixture({ openai = true })
+result, err = transport.request(placeholder_key, "gpt-6-luna", messages, deps, "openai")
+assert(result and state.encoded.model == "gpt-6-luna" and state.encoded.reasoning_effort == "none")
+
+local custom = { url = "https://api.example.org/v1/chat/completions", profile = "openai" }
+deps, state = fixture({ host = "api.example.org", path = "/v1/chat/completions" })
+assert(transport.request(placeholder_key, "vendor/model:free", messages, deps, custom))
+assert(state.encoded.model == "vendor/model:free" and state.encoded.reasoning_effort == "none")
+custom.profile = "deepseek"
+assert(transport.request(placeholder_key, "vendor/model", messages, deps, custom))
+assert(state.encoded.thinking.type == "disabled" and not state.encoded.reasoning_effort)
+custom.profile = "plain"
+assert(transport.request(placeholder_key, "vendor/model", messages, deps, custom))
+assert(not state.encoded.thinking and not state.encoded.reasoning_effort and not state.encoded.response_format)
+
+for _, url in ipairs({
+    "http://api.example.org/v1/chat/completions",
+    "https://api.example.org@another.example.org/v1/chat/completions",
+    "https://api.example.org:8443/v1/chat/completions",
+    "https://api.example.org/v1/chat/completions?secret=bad",
+    "https://api.example.org/v1/../chat/completions",
+    "https://127.0.0.1/v1/chat/completions",
+    "https://.example.org/v1/chat/completions",
+}) do assert(not transport.parseEndpoint(url), url) end
+
+for _, case in ipairs({
+    {"gpt-6-luna", "fast", "fast"}, {"gpt-6-luna", "default", "default"},
+    {"gpt-6-luna", "auto", false}, {"gpt-5.4-mini", "fast", false},
+}) do
+    deps, state = fixture({openai = true})
+    assert(transport.request(placeholder_key, case[1], messages, deps, "openai", case[2]))
+    assert((state.encoded.service_tier or false) == case[3])
+    assert(state.encoded.reasoning_effort == "none")
+end
